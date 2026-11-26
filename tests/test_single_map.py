@@ -705,6 +705,29 @@ def test_graph_key_differs_for_same_named_maps_in_other_folders(tmp_path, monkey
     assert paths[0] != paths[1]
 
 
+def test_new_map_set_on_same_extent_gets_fresh_overlay(tmp_path, monkeypatch):
+    import pickle
+
+    import networkx as nx
+
+    from src import graph_manager
+
+    def overlay_hazard_on_network(extent_path, maps, crs, extent_dir, static_path, *args, **kwargs):
+        # Like RA2CE: the overlay is skipped when base_graph_hazard.p already exists.
+        out = static_path / "output_graph" / "base_graph_hazard.p"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if not out.exists():
+            with open(out, "wb") as f:
+                pickle.dump(nx.Graph(maps=[m.name for m in maps]), f)
+
+    monkeypatch.setattr(graph_manager, "run_ra2ce", overlay_hazard_on_network)
+    monkeypatch.setattr(graph_manager, "write_extent", lambda *a, **k: tmp_path / "extent.geojson")
+    for name in ("Frag_timesteps_test1.tif", "Frag_timesteps_test2.tif"):
+        path = graph_manager.build_single_map_graph([HAZARD_DIR / name], tmp_path)
+        with open(path, "rb") as f:
+            assert pickle.load(f).graph["maps"] == [name]
+
+
 def test_extent_state_keyed_on_exemptions_and_dependencies(tmp_path, assets):
     config = get_config(root_dir=tmp_path, hazard_dir_override=HAZARD_DIR)
     state = single_map._extent_state(assets, GRAPH, config)

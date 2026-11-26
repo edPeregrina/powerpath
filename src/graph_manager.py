@@ -241,6 +241,9 @@ def build_single_map_graph(hazard_maps, root_dir, road_types=DEFAULT_ROAD_TYPES,
             return graph_path
         static_path = extent_dir / "static"
         extent_path = write_extent(polygon, crs, static_path / "network")
+        # RA2CE skips the overlay if its output exists; another map set may have left one here.
+        for stale in (static_path / "output_graph").glob("*_hazard*"):
+            stale.unlink()
         run_ra2ce(extent_path, maps, crs, extent_dir, static_path, road_types,
                   skip_fraction_flooded=skip_fraction_flooded)
         graph = shift_overlay_columns(read_pickle(static_path / "output_graph" / "base_graph_hazard.p"), len(maps))
