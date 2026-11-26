@@ -11,6 +11,7 @@ import logging
 import os
 import pickle
 import re
+import shutil
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -244,14 +245,38 @@ def build_single_map_graph(hazard_maps, root_dir, road_types=DEFAULT_ROAD_TYPES,
         # RA2CE skips the overlay if its output exists; another map set may have left one here.
         for stale in (static_path / "output_graph").glob("*_hazard*"):
             stale.unlink()
-        run_ra2ce(extent_path, maps, crs, extent_dir, static_path, road_types,
-                  skip_fraction_flooded=skip_fraction_flooded)
+        with _neutral_map_names(maps, extent_dir / "maps") as ra2ce_maps:
+            run_ra2ce(extent_path, ra2ce_maps, crs, extent_dir, static_path, road_types,
+                      skip_fraction_flooded=skip_fraction_flooded)
         graph = shift_overlay_columns(read_pickle(static_path / "output_graph" / "base_graph_hazard.p"), len(maps))
         tmp = graph_path.with_suffix(f".tmp{os.getpid()}")
         with open(tmp, "wb") as file:
             pickle.dump(graph, file)
         tmp.replace(graph_path)
     return graph_path
+
+
+@contextmanager
+def _neutral_map_names(maps, folder):
+    """The maps as ``<folder>/map0000.tif``, ``map0001.tif``, ... (hard links, else copies).
+
+    RA2CE names overlay columns ``RP<x>_*`` instead of ``EV<i>_*`` when every map name contains
+    "RP", and ``flood_RP10``/``flood_RP100`` would even share one column. The folder is removed after.
+    """
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    try:
+        links = []
+        for i, path in enumerate(maps):
+            link = folder / f"map{i:04d}{path.suffix}"
+            try:
+                os.link(path, link)
+            except OSError:  # e.g. another volume
+                shutil.copy2(path, link)
+            links.append(link)
+        yield links
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @contextmanager

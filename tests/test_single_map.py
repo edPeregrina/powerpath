@@ -706,6 +706,7 @@ def test_graph_key_differs_for_same_named_maps_in_other_folders(tmp_path, monkey
 
 
 def test_new_map_set_on_same_extent_gets_fresh_overlay(tmp_path, monkeypatch):
+    import hashlib
     import pickle
 
     import networkx as nx
@@ -718,14 +719,48 @@ def test_new_map_set_on_same_extent_gets_fresh_overlay(tmp_path, monkeypatch):
         out.parent.mkdir(parents=True, exist_ok=True)
         if not out.exists():
             with open(out, "wb") as f:
-                pickle.dump(nx.Graph(maps=[m.name for m in maps]), f)
+                pickle.dump(nx.Graph(maps=[hashlib.sha1(m.read_bytes()).hexdigest() for m in maps]), f)
 
     monkeypatch.setattr(graph_manager, "run_ra2ce", overlay_hazard_on_network)
     monkeypatch.setattr(graph_manager, "write_extent", lambda *a, **k: tmp_path / "extent.geojson")
     for name in ("Frag_timesteps_test1.tif", "Frag_timesteps_test2.tif"):
         path = graph_manager.build_single_map_graph([HAZARD_DIR / name], tmp_path)
         with open(path, "rb") as f:
-            assert pickle.load(f).graph["maps"] == [name]
+            assert pickle.load(f).graph["maps"] == [hashlib.sha1((HAZARD_DIR / name).read_bytes()).hexdigest()]
+
+
+def test_return_period_maps_keep_one_overlay_column_each(tmp_path, monkeypatch):
+    import pickle
+    import shutil
+    from types import SimpleNamespace
+
+    import networkx as nx
+    from ra2ce.network.hazard.hazard_overlay import HazardOverlay
+
+    from src import graph_manager
+
+    def overlay_hazard_on_network(extent_path, maps, crs, extent_dir, static_path, *args, **kwargs):
+        # Column names as RA2CE assigns them; map i gets depth i + 1.
+        names = HazardOverlay.get_hazard_name_table(SimpleNamespace(
+            _hazard_aggregate_wl="max", _hazard_map=list(maps), _ra2ce_name_key="RA2CE name"))["RA2CE name"]
+        graph = nx.MultiGraph()
+        graph.add_edge(0, 1, **{n: float(i // 2 + 1) for i, n in enumerate(names)})
+        out = static_path / "output_graph"
+        out.mkdir(parents=True, exist_ok=True)
+        with open(out / "base_graph_hazard.p", "wb") as f:
+            pickle.dump(graph, f)
+
+    monkeypatch.setattr(graph_manager, "run_ra2ce", overlay_hazard_on_network)
+    monkeypatch.setattr(graph_manager, "write_extent", lambda *a, **k: tmp_path / "extent.geojson")
+    maps = []
+    for rp in (10, 100):
+        maps.append(tmp_path / f"flood_RP{rp}.tif")
+        shutil.copy(HAZARD_DIR / "Frag_timesteps_test1.tif", maps[-1])
+    path = graph_manager.build_single_map_graph(maps, tmp_path / "root")
+    with open(path, "rb") as f:
+        (_, _, data), = pickle.load(f).edges(data=True)
+    assert (data["EV0_ma"], data["EV1_ma"]) == (1.0, 2.0)
+    assert [p.name for p in path.parent.iterdir() if p.is_dir()] == ["static"]
 
 
 def test_extent_state_keyed_on_exemptions_and_dependencies(tmp_path, assets):
