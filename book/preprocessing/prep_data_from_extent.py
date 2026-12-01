@@ -25,6 +25,7 @@ production dataset if this script is reused for a full run.
 """
 
 from pathlib import Path
+import argparse
 import pickle
 import re
 import sys
@@ -36,9 +37,13 @@ sys.path.append(str(repo_root))
 
 from config import get_config, get_development_config  # noqa: E402
 from src.graph_manager import (  # noqa: E402
+    DEFAULT_ROAD_TYPES,
+    apply_no_motorways,
     build_buffered_extent,
     read_pickle,
     run_ra2ce,
+    static_dir_name,
+    without_motorways,
     zero_pad_hazard_graph,
 )
 
@@ -86,6 +91,12 @@ def fill_blank_hazard_rasters(hazard_files_dir: Path, blank_template_path: Path,
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Build the multi-map hazard road graph.")
+    parser.add_argument("--no-motorways", action="store_true",
+                        help="Leave motorways and motorway links out (no-car access); "
+                             "written to static_no_motorways instead of static.")
+    args = parser.parse_args()
+
     # Test fixture (uncomment to switch back):
     # config = get_development_config()
     # number_of_timesteps = 10
@@ -93,11 +104,13 @@ def main():
 
     # Production:
     config = get_config()
+    if args.no_motorways:
+        apply_no_motorways(config)
     number_of_timesteps = 33
     buffer_frac = 0.0  # model extent must be the raw hazard bbox, no buffer
 
     root_dir = config["hazard_dir"].parent
-    static_path = root_dir / "static"
+    static_path = root_dir / static_dir_name(config)
     network_path = static_path / "network"
     output_path = static_path / "output_graph"
     hazard_files_dir = config["hazard_dir"]
@@ -120,7 +133,8 @@ def main():
         print(f"  {p.name}")
 
     extent_path, hazard_crs = build_buffered_extent(real_hazard_files[0], network_path, buffer_frac=buffer_frac)
-    run_ra2ce(extent_path, real_hazard_files, hazard_crs, root_dir, static_path)
+    run_ra2ce(extent_path, real_hazard_files, hazard_crs, root_dir, static_path,
+              road_types=without_motorways(DEFAULT_ROAD_TYPES) if args.no_motorways else DEFAULT_ROAD_TYPES)
 
     output_graph = zero_pad_hazard_graph(output_path, number_of_timesteps)
     print(f"Wrote renumbered/zero-padded hazard graph to {output_graph}")

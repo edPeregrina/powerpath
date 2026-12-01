@@ -188,6 +188,7 @@ from src.caching import (
     save_societal_allocation_cache,
 )
 from src.utils import create_spatial_index
+from src.graph_manager import hazard_graph_path as get_hazard_graph_path
 from src.road_islands import (  # noqa: F401  re-exported; callers/tests resolve these here
     _projected_graph_cache, _load_and_project_graph, label_road_islands,
     compute_island_geodataframe_from_graph, nearest_road_rfids, baseline_boundary,
@@ -300,7 +301,7 @@ def match_assets_access(temp_gdf, hazard_threshold=0.2, hazard_column='EV0_ma',
 
     # If not cached, compute from scratch
     try:
-        hazard_graph_path = _config['hazard_dir'].parent / 'static' / 'output_graph' / 'base_graph_hazard_editted.p'
+        hazard_graph_path = get_hazard_graph_path(_config)
         
         islands_gdf = compute_island_geodataframe_from_graph(
             hazard_graph_path, 
@@ -446,7 +447,7 @@ def match_island_ids_assets(temp_gdf, boundary_asset_indices=None, boundary_isla
         print(f"Societal allocation cache miss for road state: {cache_key}")
 
     try:
-        hazard_graph_path = _config['hazard_dir'].parent / 'static' / 'output_graph' / 'base_graph_hazard_editted.p'
+        hazard_graph_path = get_hazard_graph_path(_config)
         if verbose:
             print(f"Loading hazard graph from {hazard_graph_path}")
         islands_gdf = compute_island_geodataframe_from_graph(

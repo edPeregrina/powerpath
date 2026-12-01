@@ -32,7 +32,7 @@ from config import get_config, get_development_config, setup_directories
 from src.adaptation import build_adaptation_policies
 from src.caching import save_hazard_extraction_cache, save_island_cache, save_societal_allocation_cache
 from src.data_loader import prepare_model_inputs
-from src.graph_manager import build_single_map_graph
+from src.graph_manager import DEFAULT_ROAD_TYPES, apply_no_motorways, build_single_map_graph, without_motorways
 from src.impacts import MONETARY_CATEGORIES
 from src.island_analysis import add_road_exemption_args, apply_road_exemption_args
 from src.island_report import DEFAULT_SPATIAL_TRACE_FIELDS
@@ -63,6 +63,9 @@ def parse_args():
     parser.add_argument("--skip-fraction-flooded", action="store_true",
                         help="Do not compute the flooded fraction per edge (EV<i>_fr = 0.0); faster graph build.")
     add_road_exemption_args(parser)
+    parser.add_argument("--no-motorways", action="store_true",
+                        help="Build the road graph without motorways and motorway links (no-car access); "
+                             "caches and outputs get their own '_no_motorways' dirs.")
     parser.add_argument("--hazard-dir", type=Path, default=None,
                         help="Directory with the hazard maps (default: the config's hazard_dir).")
     parser.add_argument("--graph-path", type=Path, default=None,
@@ -210,6 +213,8 @@ def main():
     t_start = time.time()
 
     config = get_development_config() if args.dev_config else get_config(hazard_dir_override=args.hazard_dir)
+    if args.no_motorways:
+        apply_no_motorways(config)
     if args.hazard_dir and not args.dev_config:
         scope_run_dirs(config)
     apply_road_exemption_args(config, args)
@@ -219,7 +224,9 @@ def main():
 
     inputs = prepare_model_inputs(config)
     graph_path = args.graph_path or build_single_map_graph(
-        inputs["hazard_maps"], config["hazard_dir"].parent, include_living_streets=not args.no_living_streets,
+        inputs["hazard_maps"], config["hazard_dir"].parent,
+        road_types=without_motorways(DEFAULT_ROAD_TYPES) if args.no_motorways else DEFAULT_ROAD_TYPES,
+        include_living_streets=not args.no_living_streets,
         skip_fraction_flooded=args.skip_fraction_flooded,
     )
     LOGGER.info("Road graph: %s", graph_path)

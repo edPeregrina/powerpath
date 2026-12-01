@@ -640,6 +640,25 @@ def test_graph_manager_keys(tmp_path):
     assert file_fingerprint(copy) != file_fingerprint(maps[0]) or copy.stat().st_mtime_ns == maps[0].stat().st_mtime_ns
 
 
+def test_no_motorways_variant_separates_graph_and_run_dirs(tmp_path):
+    from src.graph_manager import DEFAULT_ROAD_TYPES, apply_no_motorways, hazard_graph_path, without_motorways
+
+    types = without_motorways(DEFAULT_ROAD_TYPES)
+    assert {"MOTORWAY", "MOTORWAY_LINK"}.isdisjoint(types) and "TRUNK" in types
+
+    config = get_config(hazard_dir_override=tmp_path / "hazard_maps_x")
+    interim, output = config["interim_dir"], config["output_dir"]
+    assert config["no_motorways"] is False
+    assert hazard_graph_path(config) == tmp_path / "static" / "output_graph" / "base_graph_hazard_editted.p"
+
+    apply_no_motorways(config)
+    apply_no_motorways(config)  # idempotent
+    assert config["no_motorways"] is True
+    assert hazard_graph_path(config).parts[-3] == "static_no_motorways"
+    assert config["interim_dir"] == interim.with_name(interim.name + "_no_motorways")
+    assert config["output_dir"] == output.with_name(output.name + "_no_motorways")
+
+
 def test_ra2ce_overlays_in_one_process_do_not_overlap(tmp_path, monkeypatch):
     import threading
     import time
