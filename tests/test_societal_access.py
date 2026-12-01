@@ -265,6 +265,23 @@ def test_nearest_road_rfids_picks_closest_within_radius():
     assert result.index.tolist() == assets.index.tolist()
 
 
+def test_nearest_road_rfids_snaps_unmatched_assets_within_cap():
+    roads = gpd.GeoDataFrame(
+        {"rfid": [10, 20]},
+        geometry=[LineString([(0, 0), (100, 0)]), LineString([(0, 500), (100, 500)])],
+        crs="EPSG:28992",
+    )
+    assets = gpd.GeoDataFrame(
+        {"type": ["a", "a", "a"]},
+        geometry=[Point(50, 10), Point(50, 150), Point(50, 1000)],
+        crs="EPSG:28992",
+    )
+    default = island_analysis.nearest_road_rfids(assets, roads, search_radius=100)
+    assert default.tolist() == [10, -1, -1]
+    snapped = island_analysis.nearest_road_rfids(assets, roads, search_radius=100, snap_radius=200)
+    assert snapped.tolist() == [10, 10, -1]
+
+
 def test_adaptation_geodataframe_is_not_mutated():
     from src.adaptation import build_l1_l2_reduction_array
 

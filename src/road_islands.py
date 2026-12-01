@@ -486,25 +486,40 @@ def compute_island_geodataframe_from_graph(
     return gdf
 
 
-def nearest_road_rfids(assets_gdf, islands_gdf, search_radius=100, spatial_idx=None):
+def nearest_road_rfids(assets_gdf, islands_gdf, search_radius=100, spatial_idx=None,
+                       snap_radius=None):
     """Series (indexed like ``assets_gdf``) of the rfid nearest each asset centroid
-    within ``search_radius`` m, else -1. Both frames must share a projected CRS."""
+    within ``search_radius`` m, else -1. Both frames must share a projected CRS.
+    With ``snap_radius`` (> ``search_radius``), assets left at -1 are retried with that
+    radius and the count and distances of the snapped assets are logged."""
     if spatial_idx is None:
         spatial_idx = create_spatial_index(islands_gdf)
     centroids = assets_gdf.geometry.centroid
 
-    def find_nearest_road(asset_centroid):
-        candidate_idxs = list(spatial_idx.intersection(asset_centroid.buffer(search_radius).bounds))
+    def find_nearest_road(asset_centroid, radius=search_radius, strict=False):
+        candidate_idxs = list(spatial_idx.intersection(asset_centroid.buffer(radius).bounds))
         if candidate_idxs:
             candidates = islands_gdf.iloc[candidate_idxs]
             if not candidates.empty:
                 distances = candidates.geometry.distance(asset_centroid)
-                if not distances.empty:
-                    nearest_idx = distances.idxmin()
-                    return candidates.loc[nearest_idx, 'rfid']
-        return -1
+                if not distances.empty and (not strict or distances.min() <= radius):
+                    return candidates.loc[distances.idxmin(), 'rfid'], distances.min()
+        return -1, np.nan
 
-    return centroids.apply(find_nearest_road)
+    found = [find_nearest_road(c) for c in centroids]
+    rfids = pd.Series([r for r, _ in found], index=assets_gdf.index)
+    if snap_radius is not None and snap_radius > search_radius:
+        snapped_distances = []
+        for position in np.flatnonzero(rfids.to_numpy() == -1):
+            rfid, distance = find_nearest_road(centroids.iloc[position], snap_radius, strict=True)
+            if rfid != -1:
+                rfids.iloc[position] = rfid
+                snapped_distances.append(distance)
+        if snapped_distances:
+            print(f"INFO: snapped {len(snapped_distances)} unmatched assets to the nearest road "
+                  f"(cap {snap_radius:g} m, median {np.median(snapped_distances):.0f} m, "
+                  f"max {max(snapped_distances):.0f} m)")
+    return rfids
 
 
 def baseline_boundary(islands_gdf, asset_island_ids, main_island_id):
@@ -528,12 +543,12 @@ def assign_asset_islands(islands_gdf, access_rfids, boundary_asset_indices, main
     return np.array(asset_island_ids, dtype=int), dict(zip(islands_gdf['rfid'], islands_gdf['island_id']))
 
 
-def attach_assets_undisrupted(assets_gdf, islands_gdf, search_radius=100):
+def attach_assets_undisrupted(assets_gdf, islands_gdf, search_radius=100, snap_radius=None):
     """Attach assets to the undisrupted road state (projected CRS, both frames).
     Returns ``(access_rfids, boundary_asset_indices, boundary_islands_rfids)``."""
     main_island_id = islands_gdf.groupby('island_id')['length_m'].sum().idxmax()
     access_rfids = nearest_road_rfids(
-        assets_gdf, islands_gdf, search_radius, create_spatial_index(islands_gdf)
+        assets_gdf, islands_gdf, search_radius, create_spatial_index(islands_gdf), snap_radius
     )
     rfid_to_island = dict(zip(islands_gdf['rfid'], islands_gdf['island_id']))
     asset_island_ids = pd.Series(

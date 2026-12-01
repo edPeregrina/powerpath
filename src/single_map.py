@@ -53,14 +53,17 @@ PROJECTED_CRS = "EPSG:28992"
 trapezoid = getattr(np, "trapezoid", None) or np.trapz
 
 
-def undisrupted_state(assets_gdf, graph_path, l1_area_geojson=None, **exemptions):
+def undisrupted_state(assets_gdf, graph_path, l1_area_geojson=None, snap_radius=None, **exemptions):
     """Asset attachment on the undisrupted network (static per extent).
+    ``snap_radius`` (m) retries unmatched assets with a larger radius.
     Returns ``(access_rfids, boundary_asset_indices, boundary_islands_rfids)``."""
     roads = compute_island_geodataframe_from_graph(
         graph_path, hazard_threshold=np.inf, hazard_column="__undisrupted__",
         buffer_distance=BUFFER_M, l1_area_geojson=l1_area_geojson, **exemptions,
     )
-    return attach_assets_undisrupted(assets_gdf.to_crs(PROJECTED_CRS), roads.to_crs(PROJECTED_CRS))
+    return attach_assets_undisrupted(
+        assets_gdf.to_crs(PROJECTED_CRS), roads.to_crs(PROJECTED_CRS), snap_radius=snap_radius
+    )
 
 
 def road_island_table(graph_path, hazard_column, threshold, l1_area_geojson=None,
@@ -547,13 +550,16 @@ def _extent_state(gdf_assets, graph_path, config):
     Keyed on the graph, the ordered asset set, the road exemptions and the dependency rules.
     """
     exemptions = _road_exemption_kwargs(config)
-    setup = hashlib.md5(pickle.dumps((sorted(exemptions.items()), config.get("dependency_parameters"))))
+    snap_radius = config.get("asset_snap_radius_m")
+    setup = hashlib.md5(pickle.dumps(
+        (sorted(exemptions.items()), config.get("dependency_parameters"), snap_radius)
+    ))
     key = (str(graph_path), file_fingerprint(graph_path), single_map_asset_hash(gdf_assets), setup.hexdigest())
     state = _extent_state_cache.get(key)
     if state is None:
         knowledge_graph, edges = build_dependency_runtime(config, gdf_assets)
         state = {
-            "undisrupted": undisrupted_state(gdf_assets, graph_path, **exemptions),
+            "undisrupted": undisrupted_state(gdf_assets, graph_path, snap_radius=snap_radius, **exemptions),
             "knowledge_graph": knowledge_graph,
             "dependency_edges": edges,
             "exclusions": _fragility_exclusions_from_knowledge_graph(config, gdf_assets["type"].to_numpy()),

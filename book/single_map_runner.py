@@ -66,6 +66,9 @@ def parse_args():
     parser.add_argument("--no-motorways", action="store_true",
                         help="Build the road graph without motorways and motorway links (no-car access); "
                              "caches and outputs get their own '_no_motorways' dirs.")
+    parser.add_argument("--snap-assets-m", type=float, default=None,
+                        help="Snap assets with no road within the normal search radius to the nearest "
+                             "road within this many metres (default: off).")
     parser.add_argument("--hazard-dir", type=Path, default=None,
                         help="Directory with the hazard maps (default: the config's hazard_dir).")
     parser.add_argument("--graph-path", type=Path, default=None,
@@ -215,6 +218,7 @@ def main():
     config = get_development_config() if args.dev_config else get_config(hazard_dir_override=args.hazard_dir)
     if args.no_motorways:
         apply_no_motorways(config)
+    config["asset_snap_radius_m"] = args.snap_assets_m
     if args.hazard_dir and not args.dev_config:
         scope_run_dirs(config)
     apply_road_exemption_args(config, args)

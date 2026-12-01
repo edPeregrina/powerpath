@@ -313,6 +313,8 @@ def get_config(root_dir=None, hazard_dir_override=None):
     
     # Road graph variant without motorways/motorway links (no-car access); see src.graph_manager.apply_no_motorways
     config['no_motorways'] = False
+    # Single-map: retry assets unmatched within the normal radius with this cap (m); None = off
+    config['asset_snap_radius_m'] = None
 
     # Set hazard directory with override capability
     if hazard_dir_override:
