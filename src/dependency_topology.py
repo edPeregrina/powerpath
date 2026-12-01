@@ -247,7 +247,7 @@ def _assign_targets_to_voronoi_providers(voronoi_gdf, target_gdf) -> dict[int, i
 def _expand_voronoi_topology(gdf_assets, rule: KnowledgeGraphRule) -> list[DependencyEdge]:
     """Expand a ``topology="voronoi"`` rule.
 
-    Each target is assigned to exactly one governing provider     (the Voronoi
+    Each target is assigned to exactly one governing provider (the Voronoi
     cell containing it); a target no cell resolves falls back to its nearest
     source asset. Voronoi topology therefore yields at most 1 provider per
     target, regardless of ``availability_policy``.
