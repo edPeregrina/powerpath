@@ -20,8 +20,12 @@ the second be fast (same result as the existing book patch) or skipped.
 
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 from rasterio.features import rasterize
+
+LOGGER = logging.getLogger(__name__)
 
 _TIF_MODULE = "ra2ce.network.hazard.hazard_intersect.hazard_intersect_builder_for_tif"
 
@@ -141,10 +145,14 @@ def _make_fast_fraction_flooded():
         polys, tree = entry
         if tree is None:
             return 0.0
-        idxs = tree.query(line, predicate="intersects")
-        if len(idxs) == 0:
+        try:  # as the book patch: a bad edge (e.g. zero length, GEOS error) counts as dry
+            idxs = tree.query(line, predicate="intersects")
+            if len(idxs) == 0:
+                return 0.0
+            return sum(polys[i].intersection(line).length for i in idxs) / line.length
+        except Exception as error:
+            LOGGER.warning("Flooded fraction failed (%s) for edge %s; using 0.", error, line)
             return 0.0
-        return sum(polys[i].intersection(line).length for i in idxs) / line.length
 
     return _fast_fraction_flooded_array
 

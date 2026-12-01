@@ -66,6 +66,17 @@ def test_integral_image_reused_for_nan_nodata(monkeypatch):
     assert len(builds) == 1
 
 
+def test_fast_fraction_flooded_returns_zero_for_a_bad_edge():
+    from types import SimpleNamespace
+
+    from src.ra2ce_fast_overlay import _make_fast_fraction_flooded
+
+    src = SimpleNamespace(name="flooded.tif", read=lambda band: np.ones((4, 4)), transform=Affine.identity())
+    fraction = _make_fast_fraction_flooded()
+    assert fraction(SimpleNamespace(), LineString([(1, 1), (3, 1)]), src) == 1.0
+    assert fraction(SimpleNamespace(), LineString([(1, 1), (1, 1)]), src) == 0.0  # zero length
+
+
 def test_patched_ra2ce_overlay_reproduces_fixture_graph_values():
     pytest.importorskip("ra2ce")
     from ra2ce.network.hazard.hazard_intersect.hazard_intersect_builder_for_tif import (
