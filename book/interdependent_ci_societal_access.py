@@ -325,6 +325,7 @@ def write_multi_map_road_islands(trace_dir, stem, gdf_assets, config, island_cac
     Islands are only built at map loads, so the column, active L1 and cache key come from the
     load timestep. Non-island crew methods use flat connectivity, so nothing is written."""
     from src.island_analysis import _road_exemption_kwargs
+    from src.caching import load_island_cache
     from src.island_report import write_road_islands
     from src.road_islands import compute_island_geodataframe_from_graph
     from src.simulation import _get_active_adaptation, island_state_key
@@ -337,6 +338,9 @@ def write_multi_map_road_islands(trace_dir, stem, gdf_assets, config, island_cac
     l1, l1_active = policy.get("l1_area_geojson"), policy.get("l1_active_timesteps")
     key = island_state_key(gdf_assets, column, threshold, l1, l1_active, loaded_timestep, config)
     entry = (island_cache or {}).get(key)
+    if entry is None:
+        # Multiprocessing workers save their states to disk without updating the parent's dict.
+        entry = load_island_cache(config["interim_dir"], config["hazard_dir"]).get(key)
     if entry is None:
         LOGGER.warning("No island cache entry for %s at t=%s; skipping road islands.", policy.name, timestep)
         return None

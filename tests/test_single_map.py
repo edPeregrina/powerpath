@@ -827,3 +827,32 @@ def test_return_periods_and_annualised():
     assert single_map.return_periods(["floodA_RP10", "floodB_RP100"]) is None
     assert single_map.return_periods(["a", "b"]) is None
     assert single_map.annualised([0.0, 10.0], [100, 10]) == pytest.approx(0.5 * 10.0 * (0.1 - 0.01))
+
+def test_multi_map_road_islands_read_states_saved_by_workers(tmp_path, assets, monkeypatch):
+    """Workers persist island states to disk without updating the parent's dict."""
+    import importlib.util
+
+    from ema_workbench import Policy
+
+    from src.caching import save_island_cache
+    from src.simulation import island_state_key
+
+    spec = importlib.util.spec_from_file_location("multi_map_runner", REPO / "book" / "interdependent_ci_societal_access.py")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+
+    config = get_config(root_dir=tmp_path, hazard_dir_override=HAZARD_DIR)
+    config["interim_dir"].mkdir(parents=True, exist_ok=True)
+    key = island_state_key(assets, "EV0_ma", 0.2, None, None, 0, config)
+    save_island_cache({key: {"rfids_islands": {}}}, config["interim_dir"], HAZARD_DIR)
+
+    class Reached(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        raise Reached
+
+    monkeypatch.setattr("src.road_islands.compute_island_geodataframe_from_graph", stop)
+    with pytest.raises(Reached):
+        runner.write_multi_map_road_islands(
+            tmp_path, "stem", assets, config, {}, Policy("p"), 0, 24, 0.2, "islands")
