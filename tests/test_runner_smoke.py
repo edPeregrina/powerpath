@@ -4,13 +4,16 @@ They catch wiring errors between the runners, the shared policy builder and the 
 functions, which the unit tests (all on ``src``) do not exercise. Skip with ``-m "not smoke"``.
 """
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+DEV_GRAPH = ROOT / "data" / "test_samples" / "static" / "output_graph" / "base_graph_hazard_editted.p"
 TRACE_DIR = ROOT / "data" / "output" / "output_test_hazard_timesteps" / "ema_exports" / "spatial_traces"
 
 pytestmark = [
@@ -20,15 +23,32 @@ pytestmark = [
 ]
 
 
+def _own_files(paths, start, end):
+    """Trace files whose execution id (the run's start time in seconds) lies in [start, end], so
+    files from a concurrent run or another test are neither collected nor deleted."""
+    own = []
+    for p in paths:
+        m = re.match(r"(?:spatial_trace|asset_road_match)_(\d+)", p.name)
+        if m and start <= int(m.group(1)) <= end:
+            own.append(p)
+    return own
+
+
+def test_own_files_ignores_other_runs():
+    paths = [Path(f"spatial_trace_{i}_p_scenario0.parquet") for i in (99, 100, 105, 106)] + [Path("other.txt")]
+    assert [p.name for p in _own_files(paths, 100, 105)] == [
+        "spatial_trace_100_p_scenario0.parquet", "spatial_trace_105_p_scenario0.parquet"]
+
+
 def _run(script, *args):
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    before = set(TRACE_DIR.glob("*")) if TRACE_DIR.exists() else set()
+    start = int(time.time())
     proc = subprocess.run(
         [sys.executable, str(ROOT / "book" / script), "--dev-config", "--scenarios", "1",
          "--max-l1-files", "1", "--max-l2-files", "0", *args],
         cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
     )
-    new = sorted(set(TRACE_DIR.glob("*")) - before)
+    new = _own_files(sorted(TRACE_DIR.glob("*")) if TRACE_DIR.exists() else [], start, int(time.time()))
     names = [p.name for p in new]
     for p in new:
         p.unlink()
@@ -39,7 +59,7 @@ def _run(script, *args):
 def test_single_map_runner_smoke():
     # Default policy set includes the non-island "unconstrained" policy, which must be dropped.
     names = _run("single_map_runner.py", "--output-name", "smoke_single_map",
-                 "--spatial-trace-policies", "baseline_no_prioritisation")
+                     "--graph-path", str(DEV_GRAPH), "--spatial-trace-policies", "baseline_no_prioritisation")
     assert any(n.endswith("_road_islands.parquet") for n in names)
 
 
