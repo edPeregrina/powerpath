@@ -12,6 +12,7 @@ import os
 import pickle
 import re
 import shutil
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,6 +22,7 @@ from rasterio import open as rio_open
 from shapely.geometry import box
 
 LOGGER = logging.getLogger(__name__)
+_RA2CE_PATCH_LOCK = threading.Lock()
 
 DEFAULT_ROAD_TYPES = (
     "MOTORWAY", "MOTORWAY_LINK", "PRIMARY", "PRIMARY_LINK", "TRUNK", "SECONDARY",
@@ -114,12 +116,14 @@ def run_ra2ce(extent_path: Path, hazard_files: list[Path], hazard_crs, root_dir:
         hazard=hazard_section,
     )
 
-    patch_ra2ce_hazard_overlay(fraction_flooded="skip" if skip_fraction_flooded else "fast")
-    try:
-        handler = Ra2ceHandler.from_config(network_config_data, analysis=None)
-        handler.configure()
-    finally:
-        unpatch()
+    # The patches and their prefilter cache are process-wide: one overlay at a time per process.
+    with _RA2CE_PATCH_LOCK:
+        patch_ra2ce_hazard_overlay(fraction_flooded="skip" if skip_fraction_flooded else "fast")
+        try:
+            handler = Ra2ceHandler.from_config(network_config_data, analysis=None)
+            handler.configure()
+        finally:
+            unpatch()
 
 
 def zero_pad_hazard_graph(output_path: Path, number_of_timesteps: int):

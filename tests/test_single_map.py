@@ -640,6 +640,35 @@ def test_graph_manager_keys(tmp_path):
     assert file_fingerprint(copy) != file_fingerprint(maps[0]) or copy.stat().st_mtime_ns == maps[0].stat().st_mtime_ns
 
 
+def test_ra2ce_overlays_in_one_process_do_not_overlap(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    from ra2ce import ra2ce_handler
+
+    from src import graph_manager
+
+    active, peak = [], []
+
+    class Handler:
+        def configure(self):
+            active.append(1)
+            peak.append(len(active))
+            time.sleep(0.2)
+            active.pop()
+
+    monkeypatch.setattr(ra2ce_handler.Ra2ceHandler, "from_config", classmethod(lambda cls, *a, **k: Handler()))
+    maps = [HAZARD_DIR / "Frag_timesteps_test1.tif"]
+    builds = [threading.Thread(target=graph_manager.run_ra2ce, args=(
+        tmp_path / f"extent{i}.geojson", maps, "EPSG:28992", tmp_path / f"root{i}", tmp_path / f"root{i}" / "static"))
+        for i in range(2)]
+    for t in builds:
+        t.start()
+    for t in builds:
+        t.join()
+    assert peak == [1, 1]
+
+
 def test_concurrent_graph_builds_overlay_once(tmp_path, monkeypatch):
     import pickle
     import threading
