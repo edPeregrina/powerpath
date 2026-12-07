@@ -79,6 +79,28 @@ def _tag_is_set(val):
     return pd.notna(val)
 
 
+def _tag_values(val):
+    """Set of real lower-case values of an OSM-style tag (str/list/scalar)."""
+    items = val if isinstance(val, list) else [val]
+    values = {str(item).strip().lower() for item in items if item is not None}
+    return values - {'', 'nan', 'none', 'no'}
+
+
+def bridge_class(val):
+    """``'movable'`` if any bridge value is movable (can be out of service), ``'fixed'`` for other
+    bridge values, else None."""
+    values = _tag_values(val)
+    if not values:
+        return None
+    return 'movable' if 'movable' in values else 'fixed'
+
+
+def tunnel_class(val):
+    """``'tunnel'`` for real tunnel values, else None; ``building_passage`` is a passage under a
+    building, not a tunnel."""
+    return 'tunnel' if _tag_values(val) - {'building_passage'} else None
+
+
 def edge_exempt_mask(edge_data, exempt_motorways=True, exempt_bridges=True,
                      exempt_tunnels=True):
     """Edges never removed by hazard thresholding. Edges tagged ``protected`` are always exempt."""

@@ -265,6 +265,18 @@ def test_nearest_road_rfids_picks_closest_within_radius():
     assert result.index.tolist() == assets.index.tolist()
 
 
+def test_bridge_and_tunnel_classes():
+    from src.road_islands import bridge_class, tunnel_class
+
+    assert [bridge_class(v) for v in
+            [None, float("nan"), "no", "yes", "viaduct", "trestle", "movable",
+             ["yes", "movable"], ["viaduct", "movable"], ["yes", "viaduct"]]] == [
+        None, None, None, "fixed", "fixed", "fixed", "movable", "movable", "movable", "fixed"]
+    assert [tunnel_class(v) for v in
+            [None, float("nan"), "yes", "covered", "building_passage", ["building_passage", "yes"]]] == [
+        None, None, "tunnel", "tunnel", None, "tunnel"]
+
+
 def test_nearest_road_rfids_snaps_unmatched_assets_within_cap():
     roads = gpd.GeoDataFrame(
         {"rfid": [10, 20]},
