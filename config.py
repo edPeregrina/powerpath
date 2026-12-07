@@ -221,10 +221,12 @@ def get_config(root_dir=None, hazard_dir_override=None):
             # Road hazard exemptions (see src.road_islands.filter_hazard_graph): when True
             # (default, existing behaviour) these roads are never failed by the
             # flood threshold; set False to let flooding cut them. Edges tagged
-            # 'protected' are always exempt. Changing these changes island
-            # results, so clear data/interim island/access caches when you do.
+            # 'protected' are always exempt. "exclude" removes the class always.
+            # exempt_movable_bridges None follows exempt_bridges. Changing these
+            # changes island results; cache keys get a suffix only when not True.
             'exempt_motorways': True,
             'exempt_bridges': True,
+            'exempt_movable_bridges': None,
             'exempt_tunnels': True,
         },
         

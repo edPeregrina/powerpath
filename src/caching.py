@@ -370,7 +370,10 @@ def create_island_cache_key(
         key = f"{key}_L2{l2_hash}"
 
     if exemptions:
-        not_exempt = sorted(k.removeprefix("exempt_") for k, v in exemptions.items() if not v)
+        not_exempt = sorted(
+            k.removeprefix("exempt_") + ("-excluded" if v == "exclude" else "")
+            for k, v in exemptions.items() if not v or v == "exclude"
+        )
         if not_exempt:
             key = f"{key}_noexempt-{'-'.join(not_exempt)}"
     

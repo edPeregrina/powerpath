@@ -217,29 +217,41 @@ def _load_pickle_cache(path):
 
 
 def _road_exemption_kwargs(config):
-    """Road hazard-exemption flags from ``simulation_config`` (all default True)."""
+    """Road hazard-exemption flags from ``simulation_config``: True (exempt, default), False (floods)
+    or ``"exclude"`` (always removed). ``exempt_movable_bridges`` is passed only when set (None
+    follows ``exempt_bridges``), which keeps default cache keys unchanged."""
     sim = config.get('simulation_config', {})
-    return {
+    flags = {
         'exempt_motorways': sim.get('exempt_motorways', True),
         'exempt_bridges': sim.get('exempt_bridges', True),
         'exempt_tunnels': sim.get('exempt_tunnels', True),
     }
+    if sim.get('exempt_movable_bridges') is not None:
+        flags['exempt_movable_bridges'] = sim['exempt_movable_bridges']
+    return flags
 
 
-ROAD_EXEMPTION_TYPES = ('motorways', 'bridges', 'tunnels')
+ROAD_EXEMPTION_TYPES = ('motorways', 'bridges', 'movable_bridges', 'tunnels')
 
 
 def add_road_exemption_args(parser):
-    """Add ``--no-exempt-<road type>`` switches to an argparse parser."""
+    """Add ``--no-exempt-<road type>`` and ``--exclude-<road type>`` switches to an argparse parser."""
     for road_type in ROAD_EXEMPTION_TYPES:
-        parser.add_argument(f"--no-exempt-{road_type}", action="store_true",
-                            help=f"Let flooding cut {road_type} (default: exempt from the flood threshold).")
+        flag = road_type.replace('_', '-')
+        parser.add_argument(f"--no-exempt-{flag}", dest=f"no_exempt_{road_type}", action="store_true",
+                            help=f"Let flooding cut {road_type.replace('_', ' ')} "
+                                 "(default: exempt from the flood threshold).")
+        parser.add_argument(f"--exclude-{flag}", dest=f"exclude_{road_type}", action="store_true",
+                            help=f"Always remove {road_type.replace('_', ' ')} from the road network.")
 
 
 def apply_road_exemption_args(config, args):
-    """Write the parsed ``--no-exempt-*`` switches into ``simulation_config``."""
+    """Write the parsed ``--no-exempt-*`` / ``--exclude-*`` switches into ``simulation_config``
+    (exclude wins over no-exempt)."""
     for road_type in ROAD_EXEMPTION_TYPES:
-        if getattr(args, f"no_exempt_{road_type}"):
+        if getattr(args, f"exclude_{road_type}"):
+            config['simulation_config'][f'exempt_{road_type}'] = "exclude"
+        elif getattr(args, f"no_exempt_{road_type}"):
             config['simulation_config'][f'exempt_{road_type}'] = False
 
 

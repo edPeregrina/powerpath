@@ -101,16 +101,51 @@ def tunnel_class(val):
     return 'tunnel' if _tag_values(val) - {'building_passage'} else None
 
 
+def _flag_state(flag):
+    """``'exclude'`` (always removed), ``'exempt'`` (truthy: never flooded) or ``'flood'`` (falsy)."""
+    return "exclude" if flag == "exclude" else ("exempt" if flag else "flood")
+
+
+def _edge_road_states(edge_data, exempt_motorways, exempt_bridges, exempt_tunnels,
+                      exempt_movable_bridges):
+    """Per edge, the set of states of the road classes (motorway, fixed/movable bridge, tunnel) it
+    belongs to. ``exempt_movable_bridges=None`` follows ``exempt_bridges``."""
+    movable = exempt_bridges if exempt_movable_bridges is None else exempt_movable_bridges
+    bridge_flags = {"fixed": exempt_bridges, "movable": movable}
+    rows = []
+    for d in edge_data:
+        states = set()
+        if is_motorway(d.get("highway")):
+            states.add(_flag_state(exempt_motorways))
+        bridge = bridge_class(d.get("bridge"))
+        if bridge:
+            states.add(_flag_state(bridge_flags[bridge]))
+        if tunnel_class(d.get("tunnel")):
+            states.add(_flag_state(exempt_tunnels))
+        rows.append(states)
+    return rows
+
+
 def edge_exempt_mask(edge_data, exempt_motorways=True, exempt_bridges=True,
-                     exempt_tunnels=True):
-    """Edges never removed by hazard thresholding. Edges tagged ``protected`` are always exempt."""
+                     exempt_tunnels=True, exempt_movable_bridges=None):
+    """Edges never removed by hazard thresholding. Edges tagged ``protected`` are always exempt.
+    A class set to ``'exclude'`` is not exempt (see :func:`edge_excluded_mask`)."""
+    states = _edge_road_states(
+        edge_data, exempt_motorways, exempt_bridges, exempt_tunnels, exempt_movable_bridges
+    )
     return np.array([
-        (exempt_motorways and is_motorway(d.get("highway")))
-        or (exempt_bridges and _tag_is_set(d.get("bridge")))
-        or (exempt_tunnels and _tag_is_set(d.get("tunnel")))
-        or _tag_is_set(d.get("protected"))
-        for d in edge_data
+        ("exempt" in s and "exclude" not in s) or _tag_is_set(d.get("protected"))
+        for s, d in zip(states, edge_data)
     ], dtype=bool)
+
+
+def edge_excluded_mask(edge_data, exempt_motorways=True, exempt_bridges=True,
+                       exempt_tunnels=True, exempt_movable_bridges=None):
+    """Edges of a class set to ``'exclude'``: removed regardless of hazard (also when protected)."""
+    states = _edge_road_states(
+        edge_data, exempt_motorways, exempt_bridges, exempt_tunnels, exempt_movable_bridges
+    )
+    return np.array([("exclude" in s) for s in states], dtype=bool)
 
 
 def l1_edge_depth_reduction(edge_geoms, adapt_geoms, depth_red):
@@ -136,7 +171,7 @@ def edge_removal(G: nx.Graph, threshold: float, hazard_column: str,
                  l1_area_geojson=None,
                  event_footprint=None, outside_footprint_policy="permissive",
                  verbose=False, exempt_motorways=True, exempt_bridges=True,
-                 exempt_tunnels=True):
+                 exempt_tunnels=True, exempt_movable_bridges=None):
     """Which edges of ``G`` hazard filtering removes (``G`` is not modified).
     Returns ``(edges, remove, footprint_removed)``: ``edges`` as ``(u, v, key, data)`` tuples
     (key is None on simple graphs), and boolean arrays aligned with it.
@@ -218,13 +253,17 @@ def edge_removal(G: nx.Graph, threshold: float, hazard_column: str,
         )
 
     hazard = np.array([d.get(hazard_column, 0) for _, _, _, d in edges], dtype=float)
-    exempt = edge_exempt_mask(
-        [d for _, _, _, d in edges],
+    edge_data = [d for _, _, _, d in edges]
+    road_flags = dict(
         exempt_motorways=exempt_motorways,
         exempt_bridges=exempt_bridges,
         exempt_tunnels=exempt_tunnels,
+        exempt_movable_bridges=exempt_movable_bridges,
     )
-    remove = footprint_removed | hazard_removal_mask(hazard, threshold, depth_reduction, exempt)
+    exempt = edge_exempt_mask(edge_data, **road_flags)
+    excluded = edge_excluded_mask(edge_data, **road_flags)
+    remove = (footprint_removed | excluded
+              | hazard_removal_mask(hazard, threshold, depth_reduction, exempt))
     return edges, remove, footprint_removed
 
 
@@ -232,7 +271,7 @@ def filter_hazard_graph(G: nx.Graph, threshold: float, hazard_column: str,
                         l1_area_geojson=None,
                         event_footprint=None, outside_footprint_policy="permissive",
                         verbose=False, exempt_motorways=True, exempt_bridges=True,
-                        exempt_tunnels=True) -> nx.Graph:
+                        exempt_tunnels=True, exempt_movable_bridges=None) -> nx.Graph:
     """Remove edges whose hazard exceeds ``threshold`` plus the edge's L1 depth reduction (in place).
 
     L2 (asset-level) adaptations are deliberately not accepted: they never apply to roads.
@@ -242,13 +281,15 @@ def filter_hazard_graph(G: nx.Graph, threshold: float, hazard_column: str,
     intersecting the footprint first (no exterior bypass) and requires a footprint.
     ``event_footprint``: path/GeoDataFrame (reprojected to EPSG:4326) or a shapely
     geometry already in the graph CRS.
-    ``exempt_*``: True (default) keeps motorways/bridges/tunnels regardless of hazard.
+    ``exempt_*``: True (default) keeps motorways/bridges/tunnels regardless of hazard; False lets
+    them flood like any road; ``"exclude"`` removes them always. ``exempt_movable_bridges``
+    (None: same as ``exempt_bridges``) sets movable bridges separately from fixed ones.
     """
     edges, remove, footprint_removed = edge_removal(
         G, threshold, hazard_column, l1_area_geojson=l1_area_geojson,
         event_footprint=event_footprint, outside_footprint_policy=outside_footprint_policy,
         verbose=verbose, exempt_motorways=exempt_motorways, exempt_bridges=exempt_bridges,
-        exempt_tunnels=exempt_tunnels,
+        exempt_tunnels=exempt_tunnels, exempt_movable_bridges=exempt_movable_bridges,
     )
     edges_to_remove = [
         (u, v, k) if G.is_multigraph() else (u, v)
@@ -414,6 +455,7 @@ def compute_island_geodataframe_from_graph(
     exempt_motorways=True,
     exempt_bridges=True,
     exempt_tunnels=True,
+    exempt_movable_bridges=None,
 ) -> gpd.GeoDataFrame:
     """Buffered road segments with ``island_id``/``island_size_km`` after hazard filtering
     (L1 only; footprint and exemption args are forwarded to :func:`filter_hazard_graph`)."""
@@ -427,6 +469,7 @@ def compute_island_geodataframe_from_graph(
         exempt_motorways=exempt_motorways,
         exempt_bridges=exempt_bridges,
         exempt_tunnels=exempt_tunnels,
+        exempt_movable_bridges=exempt_movable_bridges,
         verbose=verbose
     )
 

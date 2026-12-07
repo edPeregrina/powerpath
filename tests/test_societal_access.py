@@ -249,6 +249,46 @@ def test_filter_hazard_graph_exemption_flags(flag, attrs):
     assert still.has_edge(1, 2)
 
 
+def test_exclude_state_and_movable_bridges():
+    nx = pytest.importorskip("networkx")
+    from src.caching import create_island_cache_key
+    from src.road_islands import filter_hazard_graph
+
+    def build(**attrs):
+        g = nx.Graph()
+        for i in range(3):
+            g.add_node(i, x=float(i), y=0.0)
+        g.add_edge(0, 1, geometry=LineString([(0, 0), (1, 0)]), EV0_ma=0.0)
+        g.add_edge(1, 2, geometry=LineString([(1, 0), (2, 0)]), EV0_ma=0.0, **attrs)
+        return g
+
+    # exclude removes the class even on a dry edge; other classes are untouched
+    assert not filter_hazard_graph(build(highway="motorway"), 0.2, "EV0_ma", exempt_motorways="exclude").has_edge(1, 2)
+    assert filter_hazard_graph(build(bridge="yes"), 0.2, "EV0_ma", exempt_motorways="exclude").has_edge(1, 2)
+    assert not filter_hazard_graph(build(tunnel="yes"), 0.2, "EV0_ma", exempt_tunnels="exclude").has_edge(1, 2)
+    assert filter_hazard_graph(build(tunnel="building_passage"), 0.2, "EV0_ma", exempt_tunnels="exclude").has_edge(1, 2)
+
+    # movable bridges follow exempt_bridges unless set separately
+    flooded = dict(EV0_ma=0.9)
+    for bridge, flag, kept in [
+        ("movable", {"exempt_bridges": False}, False),
+        ("movable", {"exempt_bridges": False, "exempt_movable_bridges": True}, True),
+        ("yes", {"exempt_movable_bridges": False}, True),
+        ("movable", {"exempt_movable_bridges": False}, False),
+        ("yes", {"exempt_bridges": "exclude"}, False),
+        ("movable", {"exempt_movable_bridges": "exclude"}, False),
+    ]:
+        g = build(bridge=bridge)
+        g[1][2].update(flooded if "exempt_movable_bridges" in flag or "exempt_bridges" in flag else {})
+        assert filter_hazard_graph(g, 0.2, "EV0_ma", **flag).has_edge(1, 2) is kept, (bridge, flag)
+
+    default = create_island_cache_key("col", 0.2, "assets", exemptions={"exempt_motorways": True})
+    assert create_island_cache_key("col", 0.2, "assets", exemptions={"exempt_motorways": "exclude"}) \
+        == default + "_noexempt-motorways-excluded"
+    assert island_analysis._road_exemption_kwargs({"simulation_config": {}}).get("exempt_movable_bridges") is None
+    assert "exempt_movable_bridges" not in island_analysis._road_exemption_kwargs({"simulation_config": {}})
+
+
 def test_nearest_road_rfids_picks_closest_within_radius():
     roads = gpd.GeoDataFrame(
         {"rfid": [10, 20]},
