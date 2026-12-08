@@ -178,6 +178,21 @@ def drop_assets_outside_footprint(gdf_assets, footprint):
     return gdf_assets[inside].reset_index(drop=True)
 
 
+def drop_population_outside_footprint(pop_grid_gdf, footprint):
+    """Population cells whose centroid is in ``footprint`` (shapely, EPSG:4326), index reset.
+
+    Whole cells are kept (no clipping), so a cell's population is never counted over a
+    smaller area; no footprint keeps all.
+    """
+    if footprint is None:
+        return pop_grid_gdf
+    centroids = pop_grid_gdf.geometry.centroid.to_crs("EPSG:4326")
+    inside = centroids.within(footprint).to_numpy()
+    LOGGER.info("Dropping %d of %d population cells outside the event footprint",
+                int((~inside).sum()), len(pop_grid_gdf))
+    return pop_grid_gdf[inside].reset_index(drop=True)
+
+
 def load_combined_assets(config):
     """Load full-extent electricity substations + OSM-derived service
     amenities and combine them into a single GeoDataFrame with a shared
@@ -362,6 +377,9 @@ def prepare_model_inputs(config, checkpoint=lambda label: None):
     )
     population_for_societal = clip_population_to_service_area(
         population_for_societal, gdf_assets_combined,
+    )
+    population_for_societal = drop_population_outside_footprint(
+        population_for_societal, config.get("simulation_config", {}).get("event_footprint")
     )
     checkpoint("population + land-use data ready")
 

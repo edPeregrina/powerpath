@@ -903,3 +903,16 @@ def test_event_footprint_drops_outside_assets_and_is_strict_for_roads():
     kwargs = island_analysis._road_exemption_kwargs({"simulation_config": {"event_footprint": footprint}})
     assert kwargs["event_footprint"] is footprint and kwargs["outside_footprint_policy"] == "strict"
     assert "event_footprint" not in island_analysis._road_exemption_kwargs({"simulation_config": {}})
+
+
+def test_event_footprint_drops_population_cells_outside():
+    from src import data_loader
+
+    footprint = box(4.0, 52.0, 4.5, 52.5)
+    cells = gpd.GeoDataFrame(
+        {"cell_id": ["a", "b"], "aantal_inwoners": [10, 20]},
+        geometry=[box(4.1, 52.1, 4.11, 52.11), box(5.0, 52.1, 5.01, 52.11)], crs="EPSG:4326",
+    ).to_crs("EPSG:28992")
+    kept = data_loader.drop_population_outside_footprint(cells, footprint)
+    assert list(kept["cell_id"]) == ["a"] and list(kept.index) == [0]
+    assert data_loader.drop_population_outside_footprint(cells, None) is cells
