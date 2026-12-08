@@ -95,7 +95,6 @@ from src.caching import (
     save_societal_allocation_cache,
 )
 from src.data_loader import prepare_model_inputs
-from src.graph_manager import NO_MOTORWAYS_TAG, apply_no_motorways, hazard_graph_path
 from src.impacts import MONETARY_CATEGORIES
 from src.island_analysis import add_road_exemption_args, apply_road_exemption_args
 from src.island_report import DEFAULT_SPATIAL_TRACE_FIELDS
@@ -150,10 +149,6 @@ def parse_args():
     parser.add_argument("--flood-threshold", type=float, default=0.2,
                          help="Flood depth threshold (m) above which an asset is considered flooded. Default: 0.2.")
     add_road_exemption_args(parser)
-    parser.add_argument("--no-motorways", action="store_true",
-                         help=f"Use the road graph without motorways (no-car access), built by "
-                              f"prep_data_from_extent.py --no-motorways. Caches and outputs get a "
-                              f"'_{NO_MOTORWAYS_TAG}' suffix.")
     parser.add_argument("--adaptation-active-timesteps", type=int, default=198,
                          help="Number of leading timesteps during which L1/L2 adaptation measures are active. Default: 198.")
     parser.add_argument(
@@ -349,7 +344,7 @@ def write_multi_map_road_islands(trace_dir, stem, gdf_assets, config, island_cac
     if entry is None:
         LOGGER.warning("No island cache entry for %s at t=%s; skipping road islands.", policy.name, timestep)
         return None
-    graph_path = hazard_graph_path(config)
+    graph_path = Path(config["hazard_dir"]).parent / "static" / "output_graph" / "base_graph_hazard_editted.p"
     roads = compute_island_geodataframe_from_graph(
         graph_path, hazard_threshold=threshold, hazard_column=column, buffer_distance=20,
         l1_area_geojson=_get_active_adaptation(l1, l1_active, loaded_timestep), **_road_exemption_kwargs(config),
@@ -507,7 +502,7 @@ def run_spatial_trace(
         gdf_assets_combined, config_combined["hazard_dir"],
         hazard_threshold=args.flood_threshold, hazard_column="EV0_ma",
         config=config_combined,
-        graph_path=hazard_graph_path(config_combined),
+        graph_path=config_combined["hazard_dir"].parent / "static" / "output_graph" / "base_graph_hazard_editted.p",
     )
     road_match_gdf.to_parquet(road_match_path)
     LOGGER.info("Saved static asset-to-road match table (%d rows) to %s", len(road_match_gdf), road_match_path)
@@ -524,8 +519,6 @@ def main():
         LOGGER.info("[warm-up] %s (+%.1fs)", label, time.time() - t_start)
 
     config = get_development_config() if args.dev_config else get_config()
-    if args.no_motorways:
-        apply_no_motorways(config)
     config['simulation_config']['shadow_l1_islands'] = args.shadow_l1_islands
     apply_road_exemption_args(config, args)
     is_valid, missing_dirs, warnings = validate_config(config)

@@ -29,37 +29,6 @@ DEFAULT_ROAD_TYPES = (
     "SECONDARY_LINK", "TERTIARY", "RESIDENTIAL", "LIVING_STREET", "UNCLASSIFIED",
 )
 GRAPH_FORMAT_VERSION = "1"  # bump to invalidate every single-map graph
-MOTORWAY_TYPES = ("MOTORWAY", "MOTORWAY_LINK")
-NO_MOTORWAYS_TAG = "no_motorways"
-
-
-def without_motorways(road_types=DEFAULT_ROAD_TYPES):
-    """``road_types`` minus motorways and motorway links (what is forbidden without a car)."""
-    return tuple(t for t in road_types if t not in MOTORWAY_TYPES)
-
-
-def apply_no_motorways(config):
-    """Switch ``config`` to the no-motorway graph variant and give it its own interim/output dirs.
-
-    The variant has other roads and islands, so sharing the car variant's caches would be wrong.
-    Idempotent. Call before any further scoping of the dirs; directories are created by the caller.
-    """
-    if config.get("no_motorways"):
-        return config
-    config["no_motorways"] = True
-    for key in ("interim_dir", "output_dir"):
-        config[key] = Path(f"{config[key]}_{NO_MOTORWAYS_TAG}")
-    return config
-
-
-def static_dir_name(config):
-    return f"static_{NO_MOTORWAYS_TAG}" if config.get("no_motorways") else "static"
-
-
-def hazard_graph_path(config):
-    """Multi-map hazard graph written by ``prep_data_from_extent`` for this config's variant."""
-    return (Path(config["hazard_dir"]).parent / static_dir_name(config) / "output_graph"
-            / "base_graph_hazard_editted.p")
 
 
 def read_pickle(file_path):
