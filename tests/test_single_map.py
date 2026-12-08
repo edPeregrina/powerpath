@@ -456,11 +456,9 @@ def test_single_map_builds_capacity_reference_from_unfiltered_graph(tmp_path):
     ref_ids, ref_roads = single_map.undisrupted_reference(
         {"undisrupted": attachments}, graph_path
     )
-    assert set(ref_roads["rfid"]) == {0, 1, 2}
-    assert ref_ids[0] == ref_ids[1] != ref_ids[2]
-    roads = single_map.island_road_sections(graph_path, "EV0_ma", 0.2)
-    by_rfid = dict(zip(roads["rfid"], roads["island_id"]))
-    ids = np.array([by_rfid.get(rfid, -1) for rfid in attachments[0]])
+    assert set(ref_roads["rfid"]) <= {0, 1, 2}
+    assert ref_ids[0] == ref_ids[1]
+    ids, roads = single_map.map_asset_islands(attachments, graph_path, "EV0_ma", 0.2)
     cfg = {
         "pop_grid_gdf": pop, "cell_id_column": "cell_id",
         "pop_group_columns": {"total": "population"}, "capacity_groups": ["total"],
@@ -475,14 +473,44 @@ def test_single_map_builds_capacity_reference_from_unfiltered_graph(tmp_path):
     automatic = single_map.single_map_societal_metrics(
         cfg, assets, outcome, ids, roads, "current", graph_path=graph_path,
     )
-    assert automatic["societal_mean_providers_reference__hospital__total"] == pytest.approx(5 / 3)
-    assert automatic["societal_mean_providers__hospital__total"] == pytest.approx(1)
-    assert automatic["societal_capacity_retained_pct__hospital__total"] == 60
+    assert automatic["societal_mean_providers_reference__hospital__total"] == pytest.approx(2)
+    assert automatic["societal_mean_providers__hospital__total"] == pytest.approx(4 / 3)
+    assert automatic["societal_capacity_retained_pct__hospital__total"] == 66.67
     for key in ("societal_mean_providers_reference__hospital__total",
                 "societal_mean_providers__hospital__total", "societal_capacity_retained_pct__hospital__total"):
         assert automatic[key] == explicit[key]
     with graph_path.open("rb") as stream:
         assert pickle.load(stream).number_of_edges() == 3
+
+
+def test_undisrupted_reference_matches_dry_current_state(tmp_path):
+    import pickle
+
+    import networkx as nx
+    from pyproj import Transformer
+    from shapely.geometry import LineString, Point
+    from shapely.ops import transform
+
+    project = Transformer.from_crs("EPSG:28992", "EPSG:4326", always_xy=True).transform
+    graph = nx.Graph()
+    coords = {0: (100000, 450000), 1: (100100, 450000), 2: (100200, 450000),
+              3: (101000, 450000), 4: (101100, 450000)}
+    for node, xy in coords.items():
+        x, y = project(*xy)
+        graph.add_node(node, x=x, y=y)
+    for rfid, (u, v) in enumerate([(0, 1), (1, 2), (3, 4)]):
+        graph.add_edge(u, v, rfid=rfid, length=100, EV0_ma=0.0,
+                       geometry=transform(project, LineString([coords[u], coords[v]])))
+    graph_path = tmp_path / "dry.p"
+    with graph_path.open("wb") as stream:
+        pickle.dump(graph, stream)
+    points = [Point(100050, 450000), Point(100150, 450000), Point(101050, 450000)]
+    assets = gpd.GeoDataFrame({"type": ["hospital"] * 3}, geometry=points, crs="EPSG:28992")
+    attachments = single_map.undisrupted_state(assets, graph_path)
+    ref_ids, ref_roads = single_map.undisrupted_reference({"undisrupted": attachments}, graph_path)
+    ids, roads = single_map.map_asset_islands(attachments, graph_path, "EV0_ma", 0.2)
+    assert ref_ids.tolist() == ids.tolist()
+    assert sorted(ref_roads["rfid"]) == sorted(roads["rfid"])
 
 
 def _two_edge_graph(tmp_path, with_geometry=True):

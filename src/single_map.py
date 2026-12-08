@@ -447,15 +447,14 @@ def simulate_single_map(hazard_values, asset_type, island_ids, roads, n_crews, r
 def undisrupted_reference(state, graph_path, island_cache=None, **exemptions):
     """``(asset island ids, roads)`` of the undisrupted network, the reference for provider counts.
 
-    Built once per extent (kept in ``state``); no hazard, so threshold is infinite.
+    Built once per extent (kept in ``state``); no hazard, so threshold is infinite. Uses the
+    same boundary handling as :func:`map_asset_islands`, so a dry map equals the reference.
     """
     if "capacity_reference_islands" not in state:
         roads = island_road_sections(
             graph_path, "__undisrupted__", np.inf, None, island_cache, **exemptions
         )
-        by_rfid = dict(zip(roads["rfid"], roads["island_id"]))
-        access_rfids = state["undisrupted"][0]
-        ids = np.array([by_rfid.get(rfid, -1) for rfid in access_rfids], dtype=int)
+        ids, _, roads = road_state_asset_islands(roads, *state["undisrupted"])
         state["capacity_reference_islands"] = (ids, roads)
     return state["capacity_reference_islands"]
 
