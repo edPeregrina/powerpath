@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 from ema_workbench import (
@@ -66,6 +67,9 @@ def parse_args():
     parser.add_argument("--snap-assets-m", type=float, default=None,
                         help="Snap assets with no road within the normal search radius to the nearest "
                              "road within this many metres (default: off).")
+    parser.add_argument("--footprint", type=Path, default=None,
+                        help="Polygon file of the modelled area: assets and roads outside it are dropped "
+                             "(default: off).")
     parser.add_argument("--hazard-dir", type=Path, default=None,
                         help="Directory with the hazard maps (default: the config's hazard_dir).")
     parser.add_argument("--graph-path", type=Path, default=None,
@@ -214,6 +218,8 @@ def main():
 
     config = get_development_config() if args.dev_config else get_config(hazard_dir_override=args.hazard_dir)
     config["asset_snap_radius_m"] = args.snap_assets_m
+    if args.footprint:
+        config["simulation_config"]["event_footprint"] = gpd.read_file(args.footprint).to_crs("EPSG:4326").union_all()
     if args.hazard_dir and not args.dev_config:
         scope_run_dirs(config)
     apply_road_exemption_args(config, args)

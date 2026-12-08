@@ -227,6 +227,9 @@ def _road_exemption_kwargs(config):
     }
     if sim.get('exempt_movable_bridges') is not None:
         flags['exempt_movable_bridges'] = sim['exempt_movable_bridges']
+    if sim.get('event_footprint') is not None:
+        flags['event_footprint'] = sim['event_footprint']
+        flags['outside_footprint_policy'] = 'strict'
     return flags
 
 

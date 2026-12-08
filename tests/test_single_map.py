@@ -884,3 +884,22 @@ def test_multi_map_road_islands_read_states_saved_by_workers(tmp_path, assets, m
     with pytest.raises(Reached):
         runner.write_multi_map_road_islands(
             tmp_path, "stem", assets, config, {}, Policy("p"), 0, 24, 0.2, "islands")
+
+
+def test_event_footprint_drops_outside_assets_and_is_strict_for_roads():
+    from shapely.geometry import Point
+
+    from src import data_loader
+
+    footprint = box(4.0, 52.0, 4.5, 52.5)
+    assets = gpd.GeoDataFrame(
+        {"type": ["hospital", "hospital", "msls"]},
+        geometry=[Point(4.2, 52.2), Point(5.0, 52.2), Point(4.1, 52.1)], crs="EPSG:4326",
+    )
+    kept = data_loader.drop_assets_outside_footprint(assets, footprint)
+    assert list(kept.index) == [0, 1] and list(kept["type"]) == ["hospital", "msls"]
+    assert data_loader.drop_assets_outside_footprint(assets, None) is assets
+
+    kwargs = island_analysis._road_exemption_kwargs({"simulation_config": {"event_footprint": footprint}})
+    assert kwargs["event_footprint"] is footprint and kwargs["outside_footprint_policy"] == "strict"
+    assert "event_footprint" not in island_analysis._road_exemption_kwargs({"simulation_config": {}})

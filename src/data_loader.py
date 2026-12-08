@@ -168,6 +168,16 @@ AMENITY_CATEGORY_LABELS = {
 }
 
 
+def drop_assets_outside_footprint(gdf_assets, footprint):
+    """Assets intersecting ``footprint`` (shapely geometry in EPSG:4326), index reset; no footprint keeps all."""
+    if footprint is None:
+        return gdf_assets
+    inside = gdf_assets.to_crs("EPSG:4326").intersects(footprint).to_numpy()
+    LOGGER.info("Dropping %d of %d assets outside the event footprint: %s", int((~inside).sum()),
+                len(gdf_assets), gdf_assets.loc[~inside, "type"].value_counts().to_dict())
+    return gdf_assets[inside].reset_index(drop=True)
+
+
 def load_combined_assets(config):
     """Load full-extent electricity substations + OSM-derived service
     amenities and combine them into a single GeoDataFrame with a shared
@@ -184,6 +194,9 @@ def load_combined_assets(config):
     ).to_crs("EPSG:4326")
 
     gdf_assets_combined = compile_asset_gdfs([gdf_electricity, hc_assets])
+    gdf_assets_combined = drop_assets_outside_footprint(
+        gdf_assets_combined, config.get("simulation_config", {}).get("event_footprint")
+    )
 
     substation_idx = list(gdf_assets_combined[gdf_assets_combined["type"] == "msls"].index)
     osm_asset_idx = list(gdf_assets_combined[gdf_assets_combined["type"].isin(AMENITY_CATEGORY_LABELS)].index)
