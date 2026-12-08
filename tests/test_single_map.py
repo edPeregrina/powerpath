@@ -905,17 +905,22 @@ def test_event_footprint_drops_outside_assets_and_is_strict_for_roads():
     assert "event_footprint" not in island_analysis._road_exemption_kwargs({"simulation_config": {}})
 
 
-def test_event_footprint_drops_population_cells_outside():
+def test_event_footprint_clips_population_cells_by_area():
     from src import data_loader
 
     footprint = box(4.0, 52.0, 4.5, 52.5)
     cells = gpd.GeoDataFrame(
-        {"cell_id": ["a", "b"], "aantal_inwoners": [10, 20]},
-        geometry=[box(4.1, 52.1, 4.11, 52.11), box(5.0, 52.1, 5.01, 52.11)], crs="EPSG:4326",
+        {"cell_id": ["in", "cut", "out"], "aantal_inwoners": [10.0, 20.0, 30.0]},
+        geometry=[box(4.1, 52.1, 4.11, 52.11), box(4.49, 52.1, 4.51, 52.11), box(5.0, 52.1, 5.01, 52.11)],
+        crs="EPSG:4326",
     ).to_crs("EPSG:28992")
-    kept = data_loader.drop_population_outside_footprint(cells, footprint)
-    assert list(kept["cell_id"]) == ["a"] and list(kept.index) == [0]
-    assert data_loader.drop_population_outside_footprint(cells, None) is cells
+    kept = data_loader.clip_population_to_footprint(cells, footprint, ["aantal_inwoners"])
+    assert list(kept["cell_id"]) == ["in", "cut"] and list(kept.index) == [0, 1]
+    assert kept["aantal_inwoners"].iloc[0] == 10
+    ratio = kept.geometry.iloc[1].area / cells.geometry.iloc[1].area
+    assert 0.4 < ratio < 0.6
+    assert kept["aantal_inwoners"].iloc[1] == pytest.approx(20 * ratio)
+    assert data_loader.clip_population_to_footprint(cells, None, ["aantal_inwoners"]) is cells
 
 
 def test_event_footprint_clips_service_area_cells():

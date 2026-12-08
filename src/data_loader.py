@@ -178,19 +178,32 @@ def drop_assets_outside_footprint(gdf_assets, footprint):
     return gdf_assets[inside].reset_index(drop=True)
 
 
-def drop_population_outside_footprint(pop_grid_gdf, footprint):
-    """Population cells whose centroid is in ``footprint`` (shapely, EPSG:4326), index reset.
+def clip_population_to_footprint(pop_grid_gdf, footprint, count_columns):
+    """Population cells inside ``footprint`` (shapely, EPSG:4326), index reset.
 
-    Whole cells are kept (no clipping), so a cell's population is never counted over a
-    smaller area; no footprint keeps all.
+    Cells the boundary cuts get the clipped geometry and ``count_columns`` scaled by the
+    clipped/original area (people assumed evenly spread in a cell); the island allocation
+    then sees only the modelled part. Interior cells are untouched, cells outside dropped.
     """
     if footprint is None:
         return pop_grid_gdf
-    centroids = pop_grid_gdf.geometry.centroid.to_crs("EPSG:4326")
-    inside = centroids.within(footprint).to_numpy()
-    LOGGER.info("Dropping %d of %d population cells outside the event footprint",
-                int((~inside).sum()), len(pop_grid_gdf))
-    return pop_grid_gdf[inside].reset_index(drop=True)
+    fp = gpd.GeoSeries([footprint], crs="EPSG:4326").to_crs(pop_grid_gdf.crs).iloc[0]
+    touches = pop_grid_gdf.intersects(fp).to_numpy()
+    within = pop_grid_gdf.within(fp).to_numpy()
+    cut = touches & ~within
+    result = pop_grid_gdf[touches].copy()
+    if cut.any():
+        original = pop_grid_gdf.geometry[cut]
+        clipped = original.intersection(fp)
+        ratio = (clipped.area / original.area).where(clipped.area > 0, 0.0)
+        result.loc[ratio.index, "geometry"] = clipped
+        result.loc[ratio.index, list(count_columns)] = (
+            result.loc[ratio.index, list(count_columns)].mul(ratio, axis=0)
+        )
+        result = result[result.geometry.area > 0]
+    LOGGER.info("Event footprint: dropped %d and clipped %d of %d population cells",
+                int((~touches).sum()), int(cut.sum()), len(pop_grid_gdf))
+    return result.reset_index(drop=True)
 
 
 def clip_to_footprint(gdf, footprint):
@@ -390,8 +403,9 @@ def prepare_model_inputs(config, checkpoint=lambda label: None):
     population_for_societal = clip_population_to_service_area(
         population_for_societal, gdf_assets_combined,
     )
-    population_for_societal = drop_population_outside_footprint(
-        population_for_societal, config.get("simulation_config", {}).get("event_footprint")
+    population_for_societal = clip_population_to_footprint(
+        population_for_societal, config.get("simulation_config", {}).get("event_footprint"),
+        config_combined["service_node_config"]["population_groups"].values(),
     )
     checkpoint("population + land-use data ready")
 
