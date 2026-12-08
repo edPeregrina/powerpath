@@ -192,6 +192,7 @@ def clip_population_to_footprint(pop_grid_gdf, footprint, count_columns):
     within = pop_grid_gdf.within(fp).to_numpy()
     cut = touches & ~within
     result = pop_grid_gdf[touches].copy()
+    result[list(count_columns)] = result[list(count_columns)].astype(float)
     if cut.any():
         original = pop_grid_gdf.geometry[cut]
         clipped = original.intersection(fp)

@@ -910,11 +910,15 @@ def test_event_footprint_clips_population_cells_by_area():
 
     footprint = box(4.0, 52.0, 4.5, 52.5)
     cells = gpd.GeoDataFrame(
-        {"cell_id": ["in", "cut", "out"], "aantal_inwoners": [10.0, 20.0, 30.0]},
+        {"cell_id": ["in", "cut", "out"], "aantal_inwoners": np.array([10, 20, 30], dtype="int32")},
         geometry=[box(4.1, 52.1, 4.11, 52.11), box(4.49, 52.1, 4.51, 52.11), box(5.0, 52.1, 5.01, 52.11)],
         crs="EPSG:4326",
     ).to_crs("EPSG:28992")
-    kept = data_loader.clip_population_to_footprint(cells, footprint, ["aantal_inwoners"])
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        kept = data_loader.clip_population_to_footprint(cells, footprint, ["aantal_inwoners"])
     assert list(kept["cell_id"]) == ["in", "cut"] and list(kept.index) == [0, 1]
     assert kept["aantal_inwoners"].iloc[0] == 10
     ratio = kept.geometry.iloc[1].area / cells.geometry.iloc[1].area
