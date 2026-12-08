@@ -193,6 +193,13 @@ def drop_population_outside_footprint(pop_grid_gdf, footprint):
     return pop_grid_gdf[inside].reset_index(drop=True)
 
 
+def clip_to_footprint(gdf, footprint):
+    """``gdf`` clipped to ``footprint`` (shapely, EPSG:4326); no footprint returns it unchanged."""
+    if footprint is None:
+        return gdf
+    return gpd.clip(gdf, gpd.GeoDataFrame(geometry=[footprint], crs="EPSG:4326").to_crs(gdf.crs))
+
+
 def load_combined_assets(config):
     """Load full-extent electricity substations + OSM-derived service
     amenities and combine them into a single GeoDataFrame with a shared
@@ -364,6 +371,11 @@ def prepare_model_inputs(config, checkpoint=lambda label: None):
         gdf_assets_combined, "msls", boundary=model_extent_buffered,
     )
     substation_voronoi_clipped = gpd.clip(substation_voronoi, model_extent_raw)
+    # Cells of the remaining substations stretch into the dropped area; keep the electricity
+    # population and land use consistent with the footprint-clipped population grid.
+    substation_voronoi_clipped = clip_to_footprint(
+        substation_voronoi_clipped, config.get("simulation_config", {}).get("event_footprint")
+    )
     checkpoint("substation Voronoi built")
 
     config_combined, service_area_map = build_dependency_config(
