@@ -216,8 +216,41 @@ def shift_overlay_columns(graph, n_maps):
     return graph
 
 
+def clip_graph_to_extent(graph, polygon):
+    """Copy of ``graph`` keeping the edges that intersect ``polygon`` (EPSG:4326) and their nodes.
+
+    Strict cut, like ``outside_footprint_policy='strict'``: edges crossing the border stay as stubs,
+    roads fully outside are dropped (pass a buffered polygon to keep some surrounding roads).
+    Edge attributes, including the hazard overlay columns, are carried over unchanged.
+    """
+    import numpy as np
+    import shapely
+
+    edges = list(graph.edges(keys=True, data=True)) if graph.is_multigraph() else \
+        [(u, v, None, d) for u, v, d in graph.edges(data=True)]
+    geoms = [
+        d.get("geometry") or shapely.LineString([(graph.nodes[u]["x"], graph.nodes[u]["y"]),
+                                                 (graph.nodes[v]["x"], graph.nodes[v]["y"])])
+        for u, v, _, d in edges
+    ]
+    keep = shapely.intersects(np.array(geoms, dtype=object), polygon) if geoms else []
+    clipped = graph.__class__()
+    clipped.graph.update(graph.graph)
+    for (u, v, k, d), kept in zip(edges, keep):
+        if not kept:
+            continue
+        for n in (u, v):
+            if n not in clipped:
+                clipped.add_node(n, **graph.nodes[n])
+        if k is None:
+            clipped.add_edge(u, v, **d)
+        else:
+            clipped.add_edge(u, v, key=k, **d)
+    return clipped
+
+
 def build_single_map_graph(hazard_maps, root_dir, road_types=DEFAULT_ROAD_TYPES, include_living_streets=True,
-                           skip_fraction_flooded=False):
+                           skip_fraction_flooded=False, base_graph=None):
     """Path of the hazard-overlaid graph for these maps (map ``i`` is column ``EV{i}_ma``).
 
     Stored as ``<root_dir>/static_single/extent_<extent key>/graph_<maps key>.p``. The network
@@ -226,13 +259,21 @@ def build_single_map_graph(hazard_maps, root_dir, road_types=DEFAULT_ROAD_TYPES,
     Existing files are reused. Living streets are included unless ``include_living_streets=False``
     (they make large graphs much bigger and slower, hence the warning). The flooded fraction
     ``EV{i}_fr`` is kept unless ``skip_fraction_flooded=True`` (then it is all 0.0).
+
+    With ``base_graph`` (path of an already built graph, EPSG:4326, overlay columns ``EV{i}_ma``
+    for these maps) the graph is cut from it by :func:`clip_graph_to_extent` over the maps' extent:
+    no OSM download and no overlay, and the road selection and hazard columns are the base graph's.
+    The base graph's fingerprint is part of the key.
     """
     road_types = tuple(t for t in road_types if include_living_streets or t != "LIVING_STREET")
-    if "LIVING_STREET" in road_types:
+    if base_graph is None and "LIVING_STREET" in road_types:
         LOGGER.warning("Road graph includes living streets: large extents get many more edges "
                        "(slower graph build and island computation).")
     maps = [Path(m) for m in hazard_maps]
     extent_key, polygon, crs = single_map_extent_key(maps, road_types)
+    if base_graph is not None:
+        extent_key = _digest(extent_key, "clip", os.path.normcase(Path(base_graph).resolve()),
+                             file_fingerprint(base_graph))
     extent_dir = Path(root_dir) / "static_single" / f"extent_{extent_key}"
     graph_key = _digest(extent_key, skip_fraction_flooded,
                         *(f"{os.path.normcase(m.resolve())}:{file_fingerprint(m)}" for m in maps))
@@ -244,15 +285,22 @@ def build_single_map_graph(hazard_maps, root_dir, road_types=DEFAULT_ROAD_TYPES,
     with _extent_lock(extent_dir):
         if graph_path.exists():
             return graph_path
-        static_path = extent_dir / "static"
-        extent_path = write_extent(polygon, crs, static_path / "network")
-        # RA2CE skips the overlay if its output exists; another map set may have left one here.
-        for stale in (static_path / "output_graph").glob("*_hazard*"):
-            stale.unlink()
-        with _neutral_map_names(maps, extent_dir / "maps") as ra2ce_maps:
-            run_ra2ce(extent_path, ra2ce_maps, crs, extent_dir, static_path, road_types,
-                      skip_fraction_flooded=skip_fraction_flooded)
-        graph = shift_overlay_columns(read_pickle(static_path / "output_graph" / "base_graph_hazard.p"), len(maps))
+        if base_graph is not None:
+            extent = gpd.GeoSeries([polygon], crs=crs).to_crs("EPSG:4326").iloc[0]
+            graph = clip_graph_to_extent(read_pickle(base_graph), extent)
+            LOGGER.info("Clipped %d nodes and %d edges from base graph %s",
+                        graph.number_of_nodes(), graph.number_of_edges(), base_graph)
+        else:
+            static_path = extent_dir / "static"
+            extent_path = write_extent(polygon, crs, static_path / "network")
+            # RA2CE skips the overlay if its output exists; another map set may have left one here.
+            for stale in (static_path / "output_graph").glob("*_hazard*"):
+                stale.unlink()
+            with _neutral_map_names(maps, extent_dir / "maps") as ra2ce_maps:
+                run_ra2ce(extent_path, ra2ce_maps, crs, extent_dir, static_path, road_types,
+                          skip_fraction_flooded=skip_fraction_flooded)
+            graph = shift_overlay_columns(
+                read_pickle(static_path / "output_graph" / "base_graph_hazard.p"), len(maps))
         tmp = graph_path.with_suffix(f".tmp{os.getpid()}")
         with open(tmp, "wb") as file:
             pickle.dump(graph, file)

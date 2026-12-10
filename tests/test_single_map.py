@@ -668,6 +668,54 @@ def test_graph_manager_keys(tmp_path):
     assert file_fingerprint(copy) != file_fingerprint(maps[0]) or copy.stat().st_mtime_ns == maps[0].stat().st_mtime_ns
 
 
+def test_clip_graph_to_extent_keeps_border_edges_and_attributes():
+    import networkx as nx
+    from shapely.geometry import LineString, box
+
+    from src.graph_manager import clip_graph_to_extent
+
+    G = nx.MultiGraph(crs="EPSG:4326")
+    for n, (x, y) in enumerate([(0.1, 0.5), (0.9, 0.5), (1.5, 0.5), (3.0, 0.5), (4.0, 0.5)]):
+        G.add_node(n, x=x, y=y)
+    G.add_edge(0, 1, highway="primary", EV0_ma=0.4)
+    G.add_edge(1, 2, geometry=LineString([(0.9, 0.5), (1.5, 0.5)]), EV0_ma=0.1)  # crosses the border
+    G.add_edge(2, 3, geometry=LineString([(1.5, 0.5), (3.0, 0.5)]))  # fully outside
+    G.add_edge(3, 4)
+    clipped = clip_graph_to_extent(G, box(0, 0, 1, 1))
+    assert sorted(clipped.nodes) == [0, 1, 2]
+    assert clipped.number_of_edges() == 2
+    assert clipped.edges[0, 1, 0] == {"highway": "primary", "EV0_ma": 0.4}
+    assert G.number_of_edges() == 4 and 3 in G.nodes  # the base graph is not modified
+
+
+def test_single_map_graph_is_clipped_from_base_graph_without_ra2ce(tmp_path, monkeypatch):
+    import pickle
+
+    import networkx as nx
+
+    from src import graph_manager
+
+    monkeypatch.setattr(graph_manager, "run_ra2ce", lambda *a, **k: pytest.fail("ra2ce must not run"))
+    maps = [HAZARD_DIR / "Frag_timesteps_test1.tif"]
+    _, polygon, crs = graph_manager.single_map_extent_key(maps)
+    inside = gpd.GeoSeries([polygon.centroid], crs=crs).to_crs("EPSG:4326").iloc[0]
+    base = nx.MultiGraph(crs="EPSG:4326")
+    base.add_node(0, x=inside.x, y=inside.y)
+    base.add_node(1, x=inside.x + 0.001, y=inside.y)
+    base.add_node(2, x=0.0, y=0.0)
+    base.add_node(3, x=0.001, y=0.0)
+    base.add_edge(0, 1, EV0_ma=0.3)
+    base.add_edge(2, 3, EV0_ma=0.9)
+    base_path = tmp_path / "base.p"
+    with open(base_path, "wb") as f:
+        pickle.dump(base, f)
+    path = graph_manager.build_single_map_graph(maps, tmp_path / "root", base_graph=base_path)
+    with open(path, "rb") as f:
+        clipped = pickle.load(f)
+    assert sorted(clipped.nodes) == [0, 1] and clipped.edges[0, 1, 0]["EV0_ma"] == 0.3
+    assert graph_manager.build_single_map_graph(maps, tmp_path / "root", base_graph=base_path) == path
+
+
 def test_ra2ce_overlays_in_one_process_do_not_overlap(tmp_path, monkeypatch):
     import threading
     import time

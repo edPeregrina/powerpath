@@ -74,6 +74,9 @@ def parse_args():
                         help="Directory with the hazard maps (default: the config's hazard_dir).")
     parser.add_argument("--graph-path", type=Path, default=None,
                         help="Prebuilt graph with EV<i>_ma columns in map order; default: built per extent and maps.")
+    parser.add_argument("--base-graph", type=Path, default=None,
+                        help="Larger prebuilt graph (EPSG:4326, EV<i>_ma columns for these maps) to cut the "
+                             "maps' extent from instead of downloading OSM; roads outside are cut strictly.")
     parser.add_argument("--repair-crews-range", nargs=3, metavar=("ASSET_TYPE", "MIN", "MAX"),
                         action="append", default=None)
     parser.add_argument("--fragility-steepness-range", nargs=3, metavar=("ASSET_TYPE", "MIN", "MAX"),
@@ -230,7 +233,7 @@ def main():
     inputs = prepare_model_inputs(config)
     graph_path = args.graph_path or build_single_map_graph(
         inputs["hazard_maps"], config["hazard_dir"].parent, include_living_streets=not args.no_living_streets,
-        skip_fraction_flooded=args.skip_fraction_flooded,
+        skip_fraction_flooded=args.skip_fraction_flooded, base_graph=args.base_graph,
     )
     LOGGER.info("Road graph: %s", graph_path)
     model = build_model(inputs, config, graph_path, args, crew_ranges, steepness_ranges)
