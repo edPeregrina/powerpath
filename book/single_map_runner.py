@@ -75,8 +75,9 @@ def parse_args():
     parser.add_argument("--graph-path", type=Path, default=None,
                         help="Prebuilt graph with EV<i>_ma columns in map order; default: built per extent and maps.")
     parser.add_argument("--base-graph", type=Path, default=None,
-                        help="Larger prebuilt graph (EPSG:4326, EV<i>_ma columns for these maps) to cut the "
-                             "maps' extent from instead of downloading OSM; roads outside are cut strictly.")
+                        help="Larger prebuilt graph without hazard columns (EPSG:4326, e.g. RA2CE's base_graph.p) to cut "
+                             "the maps' extent from and overlay with the maps, instead of downloading OSM; "
+                             "roads outside the extent are cut strictly.")
     parser.add_argument("--repair-crews-range", nargs=3, metavar=("ASSET_TYPE", "MIN", "MAX"),
                         action="append", default=None)
     parser.add_argument("--fragility-steepness-range", nargs=3, metavar=("ASSET_TYPE", "MIN", "MAX"),

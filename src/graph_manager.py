@@ -249,6 +249,39 @@ def clip_graph_to_extent(graph, polygon):
     return clipped
 
 
+def overlay_hazard_maps(graph, maps):
+    """Set ``EV{i}_ma`` (max depth over the pixels an edge touches) and ``EV{i}_fr`` (0.0) for map ``i``.
+
+    A RA2CE-free overlay for graphs without hazard columns, using the same
+    :func:`src.ra2ce_fast_overlay.max_all_touched` as the RA2CE overlay. Edges outside a map or
+    on nodata get 0.0. Existing ``EV*`` columns are removed first; edges are modified in place.
+    """
+    import numpy as np
+    import shapely
+    from pyproj import Transformer
+    from shapely.geometry import LineString
+    from shapely.ops import transform as shapely_transform
+
+    from src.ra2ce_fast_overlay import max_all_touched
+
+    edges = [d for _, _, d in graph.edges(data=True)]
+    for data in edges:
+        for column in [c for c in data if _OVERLAY_COLUMN.fullmatch(c)]:
+            del data[column]
+    geoms = [d.get("geometry") or LineString([(graph.nodes[u]["x"], graph.nodes[u]["y"]),
+                                              (graph.nodes[v]["x"], graph.nodes[v]["y"])])
+             for u, v, d in graph.edges(data=True)]
+    for i, path in enumerate(maps):
+        with rio_open(path) as src:
+            arr = src.read(1).astype(float)
+            to_raster = Transformer.from_crs("EPSG:4326", src.crs, always_xy=True).transform
+            for data, geom in zip(edges, geoms):
+                value = max_all_touched(shapely_transform(to_raster, geom), arr, src.transform, src.nodata)
+                data[f"EV{i}_ma"] = 0.0 if value is None else value
+                data[f"EV{i}_fr"] = 0.0
+    return graph
+
+
 def build_single_map_graph(hazard_maps, root_dir, road_types=DEFAULT_ROAD_TYPES, include_living_streets=True,
                            skip_fraction_flooded=False, base_graph=None):
     """Path of the hazard-overlaid graph for these maps (map ``i`` is column ``EV{i}_ma``).
@@ -260,10 +293,11 @@ def build_single_map_graph(hazard_maps, root_dir, road_types=DEFAULT_ROAD_TYPES,
     (they make large graphs much bigger and slower, hence the warning). The flooded fraction
     ``EV{i}_fr`` is kept unless ``skip_fraction_flooded=True`` (then it is all 0.0).
 
-    With ``base_graph`` (path of an already built graph, EPSG:4326, overlay columns ``EV{i}_ma``
-    for these maps) the graph is cut from it by :func:`clip_graph_to_extent` over the maps' extent:
-    no OSM download and no overlay, and the road selection and hazard columns are the base graph's.
-    The base graph's fingerprint is part of the key.
+    With ``base_graph`` (path of an already built graph in EPSG:4326, e.g. RA2CE's
+    ``base_graph.p``; any hazard columns are ignored) the graph is cut from it by
+    :func:`clip_graph_to_extent` over the maps' extent and overlaid with these maps by
+    :func:`overlay_hazard_maps` (``EV{i}_fr`` is 0.0): no OSM download, no RA2CE. Road selection
+    is the base graph's. The base graph's fingerprint is part of the key.
     """
     road_types = tuple(t for t in road_types if include_living_streets or t != "LIVING_STREET")
     if base_graph is None and "LIVING_STREET" in road_types:
@@ -287,7 +321,7 @@ def build_single_map_graph(hazard_maps, root_dir, road_types=DEFAULT_ROAD_TYPES,
             return graph_path
         if base_graph is not None:
             extent = gpd.GeoSeries([polygon], crs=crs).to_crs("EPSG:4326").iloc[0]
-            graph = clip_graph_to_extent(read_pickle(base_graph), extent)
+            graph = overlay_hazard_maps(clip_graph_to_extent(read_pickle(base_graph), extent), maps)
             LOGGER.info("Clipped %d nodes and %d edges from base graph %s",
                         graph.number_of_nodes(), graph.number_of_edges(), base_graph)
         else:

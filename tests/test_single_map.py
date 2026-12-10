@@ -688,32 +688,41 @@ def test_clip_graph_to_extent_keeps_border_edges_and_attributes():
     assert G.number_of_edges() == 4 and 3 in G.nodes  # the base graph is not modified
 
 
-def test_single_map_graph_is_clipped_from_base_graph_without_ra2ce(tmp_path, monkeypatch):
+def test_single_map_graph_is_clipped_and_overlaid_from_base_graph(tmp_path, monkeypatch):
     import pickle
 
     import networkx as nx
+    import rasterio
+    from pyproj import Transformer
+    from rasterio.transform import from_origin
 
     from src import graph_manager
 
     monkeypatch.setattr(graph_manager, "run_ra2ce", lambda *a, **k: pytest.fail("ra2ce must not run"))
-    maps = [HAZARD_DIR / "Frag_timesteps_test1.tif"]
-    _, polygon, crs = graph_manager.single_map_extent_key(maps)
-    inside = gpd.GeoSeries([polygon.centroid], crs=crs).to_crs("EPSG:4326").iloc[0]
+    depth = np.zeros((10, 10), dtype="float32")
+    depth[:, :5] = 0.7  # west half flooded; the raster covers x 80000-80100, y 440000-440100 (RD)
+    map_path = tmp_path / "map.tif"
+    with rasterio.open(map_path, "w", driver="GTiff", height=10, width=10, count=1, dtype="float32",
+                       crs="EPSG:28992", transform=from_origin(80000, 440100, 10, 10)) as dst:
+        dst.write(depth, 1)
+    to_wgs = Transformer.from_crs("EPSG:28992", "EPSG:4326", always_xy=True).transform
+    points = {0: (80010, 440050), 1: (80030, 440050), 2: (80060, 440050), 3: (80090, 440050), 4: (90000, 450000)}
     base = nx.MultiGraph(crs="EPSG:4326")
-    base.add_node(0, x=inside.x, y=inside.y)
-    base.add_node(1, x=inside.x + 0.001, y=inside.y)
-    base.add_node(2, x=0.0, y=0.0)
-    base.add_node(3, x=0.001, y=0.0)
-    base.add_edge(0, 1, EV0_ma=0.3)
-    base.add_edge(2, 3, EV0_ma=0.9)
+    for n, xy in points.items():
+        base.add_node(n, **dict(zip("xy", to_wgs(*xy))))
+    base.add_edge(0, 1, highway="primary", EV0_ma=9.0)  # stale overlay values are replaced
+    base.add_edge(2, 3)
+    base.add_edge(3, 4)  # leaves the map: stays as a stub
     base_path = tmp_path / "base.p"
     with open(base_path, "wb") as f:
         pickle.dump(base, f)
-    path = graph_manager.build_single_map_graph(maps, tmp_path / "root", base_graph=base_path)
+    path = graph_manager.build_single_map_graph([map_path], tmp_path / "root", base_graph=base_path)
     with open(path, "rb") as f:
         clipped = pickle.load(f)
-    assert sorted(clipped.nodes) == [0, 1] and clipped.edges[0, 1, 0]["EV0_ma"] == 0.3
-    assert graph_manager.build_single_map_graph(maps, tmp_path / "root", base_graph=base_path) == path
+    assert sorted(clipped.nodes) == [0, 1, 2, 3, 4]
+    assert clipped.edges[0, 1, 0]["EV0_ma"] == pytest.approx(0.7) and clipped.edges[0, 1, 0]["highway"] == "primary"
+    assert clipped.edges[2, 3, 0]["EV0_ma"] == 0.0
+    assert graph_manager.build_single_map_graph([map_path], tmp_path / "root", base_graph=base_path) == path
 
 
 def test_ra2ce_overlays_in_one_process_do_not_overlap(tmp_path, monkeypatch):
